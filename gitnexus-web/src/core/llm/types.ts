@@ -17,7 +17,9 @@ export type LLMProvider =
   | 'ollama'
   | 'openrouter'
   | 'minimax'
-  | 'glm';
+  | 'glm'
+  | 'dashscope'
+  | 'deepseek';
 
 /**
  * Base configuration shared by all providers
@@ -66,6 +68,7 @@ export interface AnthropicConfig extends BaseProviderConfig {
   provider: 'anthropic';
   apiKey: string;
   model: string; // e.g., 'claude-sonnet-4-20250514', 'claude-3-5-sonnet-20241022'
+  baseUrl?: string; // optional, for Anthropic-compatible endpoints (e.g., DashScope, DeepSeek)
 }
 
 /**
@@ -107,6 +110,26 @@ export interface GLMConfig extends BaseProviderConfig {
 }
 
 /**
+ * DashScope (Alibaba Bailian) configuration — OpenAI-compatible API
+ */
+export interface DashScopeConfig extends BaseProviderConfig {
+  provider: 'dashscope';
+  apiKey: string;
+  model: string; // e.g., 'qwen3-235b-a22b', 'qwen-max', 'qwen-plus'
+  baseUrl?: string; // defaults to https://dashscope.aliyuncs.com/compatible-mode/v1
+}
+
+/**
+ * DeepSeek configuration — OpenAI-compatible API
+ */
+export interface DeepSeekConfig extends BaseProviderConfig {
+  provider: 'deepseek';
+  apiKey: string;
+  model: string; // e.g., 'deepseek-chat', 'deepseek-reasoner'
+  baseUrl?: string; // defaults to https://api.deepseek.com/v1
+}
+
+/**
  * Union type for all provider configurations
  */
 export type ProviderConfig =
@@ -117,7 +140,9 @@ export type ProviderConfig =
   | OllamaConfig
   | OpenRouterConfig
   | MiniMaxConfig
-  | GLMConfig;
+  | GLMConfig
+  | DashScopeConfig
+  | DeepSeekConfig;
 
 /**
  * Stored settings (what goes to localStorage)
@@ -136,6 +161,8 @@ export interface LLMSettings {
   openrouter?: Partial<Omit<OpenRouterConfig, 'provider'>>;
   minimax?: Partial<Omit<MiniMaxConfig, 'provider'>>;
   glm?: Partial<Omit<GLMConfig, 'provider'>>;
+  dashscope?: Partial<Omit<DashScopeConfig, 'provider'>>;
+  deepseek?: Partial<Omit<DeepSeekConfig, 'provider'>>;
 
   // Intelligent Clustering Settings
   intelligentClustering: boolean;
@@ -173,6 +200,7 @@ export const DEFAULT_LLM_SETTINGS: LLMSettings = {
   anthropic: {
     apiKey: '',
     model: 'claude-sonnet-4-20250514',
+    baseUrl: '',
     temperature: 0.1,
   },
   ollama: {
@@ -195,6 +223,18 @@ export const DEFAULT_LLM_SETTINGS: LLMSettings = {
     apiKey: '',
     model: 'GLM-5',
     baseUrl: 'https://api.z.ai/api/coding/paas/v4',
+    temperature: 0.1,
+  },
+  dashscope: {
+    apiKey: '',
+    model: 'qwen3-235b-a22b',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    temperature: 0.1,
+  },
+  deepseek: {
+    apiKey: '',
+    model: 'deepseek-chat',
+    baseUrl: 'https://api.deepseek.com/v1',
     temperature: 0.1,
   },
 };

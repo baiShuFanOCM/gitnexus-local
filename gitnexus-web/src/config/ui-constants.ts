@@ -5,6 +5,8 @@ export const BACKEND_URL_DEBOUNCE_MS = 500;
 export const DEFAULT_BACKEND_URL = 'http://localhost:4747';
 export const DEFAULT_OLLAMA_BASE_URL = 'http://localhost:11434';
 export const DEFAULT_OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+export const DEFAULT_DASHSCOPE_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+export const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com/v1';
 
 /** Minimum Node.js version required by the gitnexus CLI (injected by Vite from package.json engines). */
 declare const __REQUIRED_NODE_VERSION__: string;

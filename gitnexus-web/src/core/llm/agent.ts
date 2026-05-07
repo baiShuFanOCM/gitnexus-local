@@ -23,6 +23,8 @@ import type {
   OpenRouterConfig,
   MiniMaxConfig,
   GLMConfig,
+  DashScopeConfig,
+  DeepSeekConfig,
   AgentStreamChunk,
 } from './types';
 import { type CodebaseContext, buildDynamicSystemPrompt } from './context-builder';
@@ -124,6 +126,148 @@ When generating diagrams:
 BAD:  A[User's Data] --> B(Process & Save)
 GOOD: A["User Data"] --> B["Process and Save"]
 `;
+
+/**
+ * Create a ChatOpenAI model with reasoning_content round-trip support.
+ *
+ * Thinking models (DeepSeek v4-pro/reasoner, Qwen qwen3-235b-a22b, etc.)
+ * return `reasoning_content` in streaming delta chunks. The DeepSeek and
+ * DashScope OpenAI-compatible APIs require this field to be passed back
+ * verbatim in every subsequent multi-turn request — otherwise they return
+ * HTTP 400.
+ *
+ * LangChain's ChatOpenAI stores incoming reasoning_content in
+ * AIMessage.additional_kwargs, but convertMessagesToCompletionsMessageParams
+ * never reads it back when building the outgoing API request body.
+ *
+ * We work around this at the HTTP level with a custom `fetch` that:
+ * 1. Stores reasoning_content extracted from streaming SSE responses
+ * 2. Injects it into assistant messages in outgoing requests
+ *
+ * This operates below LangChain/LangGraph internals and is immune to
+ * bindTools wrapping, checkpoint serialization, and API routing changes.
+ */
+function createModelWithReasoningRoundTrip(
+  providerConfig: DashScopeConfig | DeepSeekConfig,
+  baseUrl: string,
+): BaseChatModel {
+  // Persistent store: position index → reasoning_content
+  // Grows with each assistant response; injected in order into requests.
+  const reasoningStore: string[] = [];
+
+  const reasoningFetch: typeof fetch = async (url, init) => {
+    // ── Phase 1: Inject reasoning_content into outgoing request ──
+    if (init?.body && reasoningStore.length > 0) {
+      try {
+        const body = JSON.parse(init.body as string);
+        if (body.messages) {
+          let assistantIdx = 0;
+          for (const msg of body.messages) {
+            if (msg.role === 'assistant') {
+              if (assistantIdx < reasoningStore.length && reasoningStore[assistantIdx]) {
+                msg.reasoning_content = reasoningStore[assistantIdx];
+              }
+              assistantIdx++;
+            }
+          }
+          init = { ...init, body: JSON.stringify(body) };
+        }
+      } catch {
+        // Body is not JSON or not a chat completion — pass through unchanged
+      }
+    }
+
+    const response = await fetch(url, init);
+
+    // ── Phase 2: Extract reasoning_content from streaming SSE response ──
+    if (
+      response.ok &&
+      response.body &&
+      response.headers.get('content-type')?.includes('text/event-stream')
+    ) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let accumulatedReasoning = '';
+
+      const transformedStream = new ReadableStream({
+        async start(controller) {
+          try {
+            let buffer = '';
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) {
+                // Flush: if any reasoning was accumulated, store it
+                if (accumulatedReasoning) {
+                  reasoningStore.push(accumulatedReasoning);
+                  if (import.meta.env.DEV) {
+                    console.log(
+                      `🧠 [${providerConfig.provider}] Stored reasoning_content (${accumulatedReasoning.length} chars), store size: ${reasoningStore.length}`,
+                    );
+                  }
+                }
+                if (buffer) controller.enqueue(new TextEncoder().encode(buffer));
+                controller.close();
+                break;
+              }
+              const chunk = decoder.decode(value, { stream: true });
+              buffer += chunk;
+
+              // Parse complete SSE events from buffer
+              // SSE format: "data: {...}\n\n"
+              let newlineIdx: number;
+              while ((newlineIdx = buffer.indexOf('\n\n')) !== -1) {
+                const event = buffer.slice(0, newlineIdx);
+                buffer = buffer.slice(newlineIdx + 2);
+
+                // Pass the event through to output
+                controller.enqueue(new TextEncoder().encode(event + '\n\n'));
+
+                // Extract reasoning_content from delta
+                for (const line of event.split('\n')) {
+                  if (line.startsWith('data: ') && line !== 'data: [DONE]') {
+                    try {
+                      const data = JSON.parse(line.slice(6));
+                      const rc = data.choices?.[0]?.delta?.reasoning_content;
+                      if (typeof rc === 'string' && rc.length > 0) {
+                        accumulatedReasoning += rc;
+                      }
+                    } catch {
+                      // Malformed JSON — skip
+                    }
+                  }
+                }
+              }
+            }
+          } catch (err) {
+            controller.error(err);
+          }
+        },
+      });
+
+      return new Response(transformedStream, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+    }
+
+    return response;
+  };
+
+  return new ChatOpenAI({
+    apiKey: providerConfig.apiKey,
+    modelName: providerConfig.model,
+    temperature: providerConfig.temperature ?? 0.1,
+    maxTokens: providerConfig.maxTokens,
+    configuration: {
+      apiKey: providerConfig.apiKey,
+      baseURL: baseUrl,
+      fetch: reasoningFetch,
+    },
+    streaming: true,
+  });
+}
+
 export const createChatModel = (config: ProviderConfig): BaseChatModel => {
   switch (config.provider) {
     case 'openai': {
@@ -177,6 +321,7 @@ export const createChatModel = (config: ProviderConfig): BaseChatModel => {
         temperature: anthropicConfig.temperature ?? 0.1,
         maxTokens: anthropicConfig.maxTokens ?? 8192,
         streaming: true,
+        ...(anthropicConfig.baseUrl ? { clientOptions: { baseURL: anthropicConfig.baseUrl } } : {}),
       });
     }
 
@@ -262,6 +407,31 @@ export const createChatModel = (config: ProviderConfig): BaseChatModel => {
         },
         streaming: true,
       });
+    }
+
+    case 'dashscope': {
+      const dashscopeConfig = config as DashScopeConfig;
+
+      if (!dashscopeConfig.apiKey || dashscopeConfig.apiKey.trim() === '') {
+        throw new Error('DashScope API key is required but was not provided');
+      }
+
+      const baseUrl =
+        dashscopeConfig.baseUrl ?? 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+
+      return createModelWithReasoningRoundTrip(dashscopeConfig, baseUrl);
+    }
+
+    case 'deepseek': {
+      const deepseekConfig = config as DeepSeekConfig;
+
+      if (!deepseekConfig.apiKey || deepseekConfig.apiKey.trim() === '') {
+        throw new Error('DeepSeek API key is required but was not provided');
+      }
+
+      const baseUrl = deepseekConfig.baseUrl ?? 'https://api.deepseek.com/v1';
+
+      return createModelWithReasoningRoundTrip(deepseekConfig, baseUrl);
     }
 
     default:

@@ -12,9 +12,9 @@
  *          └─ RepoAnalyzer (variant="onboarding")
  */
 
-import { Sparkles, ArrowRight, GitBranch, FileCode, Layers } from '@/lib/lucide-icons';
+import { Sparkles, ArrowRight, GitBranch, FileCode, Layers, Trash2 } from '@/lib/lucide-icons';
 import { RepoAnalyzer } from './RepoAnalyzer';
-import type { BackendRepo } from '../services/backend-client';
+import { deleteRepo, fetchRepos, type BackendRepo } from '../services/backend-client';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -34,17 +34,25 @@ function formatRelativeTime(dateStr: string): string {
 
 // ── Repo card ────────────────────────────────────────────────────────────────
 
-function RepoCard({ repo, onClick }: { repo: BackendRepo; onClick: () => void }) {
+function RepoCard({
+  repo,
+  onClick,
+  onDelete,
+}: {
+  repo: BackendRepo;
+  onClick: () => void;
+  onDelete: (repoName: string) => void;
+}) {
   const stats = repo.stats;
 
   return (
-    <button
-      onClick={onClick}
-      data-testid="landing-repo-card"
-      className="group w-full cursor-pointer rounded-xl border border-border-default bg-elevated p-4 text-left transition-all duration-200 hover:border-accent/40 hover:bg-hover hover:shadow-glow-soft"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
+    <div className="group w-full rounded-xl border border-border-default bg-elevated transition-all duration-200 hover:border-accent/40 hover:bg-hover hover:shadow-glow-soft">
+      <div className="flex items-start justify-between gap-3 p-4">
+        <button
+          onClick={onClick}
+          data-testid="landing-repo-card"
+          className="min-w-0 flex-1 cursor-pointer text-left"
+        >
           <div className="flex items-center gap-2">
             <GitBranch className="h-4 w-4 shrink-0 text-accent" />
             <h3 className="truncate text-sm font-semibold text-text-primary transition-colors group-hover:text-accent">
@@ -56,12 +64,24 @@ function RepoCard({ repo, onClick }: { repo: BackendRepo; onClick: () => void })
               Indexed {formatRelativeTime(repo.indexedAt)}
             </p>
           )}
+        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete(repo.name);
+            }}
+            className="cursor-pointer rounded p-1.5 text-text-muted/0 transition-all group-hover:text-text-muted hover:!text-red-400"
+            title={`Delete ${repo.name}`}
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+          <ArrowRight className="h-4 w-4 text-text-muted opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-accent group-hover:opacity-100" />
         </div>
-        <ArrowRight className="h-4 w-4 shrink-0 text-text-muted opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-accent group-hover:opacity-100" />
       </div>
 
       {stats && (stats.files || stats.nodes) && (
-        <div className="mt-3 flex flex-wrap gap-2 pl-6">
+        <div className="flex flex-wrap gap-2 pb-4 pl-6">
           {stats.files != null && (
             <span className="inline-flex items-center gap-1 rounded-md bg-void px-2 py-0.5 text-[11px] text-text-muted">
               <FileCode className="h-3 w-3" /> {stats.files.toLocaleString()} files
@@ -79,7 +99,7 @@ function RepoCard({ repo, onClick }: { repo: BackendRepo; onClick: () => void })
           )}
         </div>
       )}
-    </button>
+    </div>
   );
 }
 
@@ -89,9 +109,25 @@ interface RepoLandingProps {
   repos: BackendRepo[];
   onSelectRepo: (repoName: string) => void;
   onAnalyzeComplete: (repoName: string) => void;
+  onReposChanged: (repos: BackendRepo[]) => void;
 }
 
-export const RepoLanding = ({ repos, onSelectRepo, onAnalyzeComplete }: RepoLandingProps) => {
+export const RepoLanding = ({
+  repos,
+  onSelectRepo,
+  onAnalyzeComplete,
+  onReposChanged,
+}: RepoLandingProps) => {
+  const handleDelete = async (repoName: string) => {
+    try {
+      await deleteRepo(repoName);
+      const updated = await fetchRepos();
+      onReposChanged(updated);
+    } catch (err) {
+      console.error('Failed to delete repo:', err);
+    }
+  };
+
   return (
     <div className="relative animate-fade-in overflow-hidden rounded-3xl border border-border-default bg-surface p-7">
       {/* Ambient glows — mirrors OnboardingGuide aesthetic */}
@@ -120,7 +156,12 @@ export const RepoLanding = ({ repos, onSelectRepo, onAnalyzeComplete }: RepoLand
       {/* Repo list */}
       <div className="relative mb-5 space-y-2">
         {repos.map((repo) => (
-          <RepoCard key={repo.name} repo={repo} onClick={() => onSelectRepo(repo.name)} />
+          <RepoCard
+            key={repo.name}
+            repo={repo}
+            onClick={() => onSelectRepo(repo.name)}
+            onDelete={handleDelete}
+          />
         ))}
       </div>
 

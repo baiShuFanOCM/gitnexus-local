@@ -19,6 +19,9 @@ import {
   getProviderDisplayName,
   getAvailableModels,
   fetchOpenRouterModels,
+  fetchDashScopeModels,
+  fetchDeepSeekModels,
+  fetchAnthropicModels,
 } from '../core/llm/settings-service';
 import type { LLMSettings, LLMProvider } from '../core/llm/types';
 import { DEFAULT_OLLAMA_BASE_URL } from '../config/ui-constants';
@@ -258,6 +261,14 @@ export const SettingsPanel = ({
   // OpenRouter models state
   const [openRouterModels, setOpenRouterModels] = useState<Array<{ id: string; name: string }>>([]);
   const [isLoadingModels, setIsLoadingModels] = useState(false);
+  // DashScope & DeepSeek dynamic models
+  const [dashScopeModels, setDashScopeModels] = useState<string[]>([]);
+  const [deepSeekModels, setDeepSeekModels] = useState<string[]>([]);
+  const [isLoadingDashScopeModels, setIsLoadingDashScopeModels] = useState(false);
+  const [isLoadingDeepSeekModels, setIsLoadingDeepSeekModels] = useState(false);
+  // Anthropic dynamic models (for custom baseUrl endpoints)
+  const [anthropicModels, setAnthropicModels] = useState<string[]>([]);
+  const [isLoadingAnthropicModels, setIsLoadingAnthropicModels] = useState(false);
 
   // Clean up save timer on unmount
   useEffect(() => {
@@ -295,6 +306,36 @@ export const SettingsPanel = ({
     setIsLoadingModels(false);
   }, []);
 
+  // Load DashScope models
+  const loadDashScopeModels = useCallback(async () => {
+    const apiKey = settings.dashscope?.apiKey;
+    if (!apiKey?.trim()) return;
+    setIsLoadingDashScopeModels(true);
+    const models = await fetchDashScopeModels(apiKey, settings.dashscope?.baseUrl);
+    setDashScopeModels(models);
+    setIsLoadingDashScopeModels(false);
+  }, [settings.dashscope?.apiKey, settings.dashscope?.baseUrl]);
+
+  // Load DeepSeek models
+  const loadDeepSeekModels = useCallback(async () => {
+    const apiKey = settings.deepseek?.apiKey;
+    if (!apiKey?.trim()) return;
+    setIsLoadingDeepSeekModels(true);
+    const models = await fetchDeepSeekModels(apiKey, settings.deepseek?.baseUrl);
+    setDeepSeekModels(models);
+    setIsLoadingDeepSeekModels(false);
+  }, [settings.deepseek?.apiKey, settings.deepseek?.baseUrl]);
+
+  // Load Anthropic models from custom baseUrl endpoint
+  const loadAnthropicModels = useCallback(async () => {
+    const apiKey = settings.anthropic?.apiKey;
+    if (!apiKey?.trim()) return;
+    setIsLoadingAnthropicModels(true);
+    const models = await fetchAnthropicModels(apiKey, settings.anthropic?.baseUrl);
+    setAnthropicModels(models);
+    setIsLoadingAnthropicModels(false);
+  }, [settings.anthropic?.apiKey, settings.anthropic?.baseUrl]);
+
   useEffect(() => {
     if (settings.activeProvider === 'ollama') {
       const baseUrl = settings.ollama?.baseUrl ?? DEFAULT_OLLAMA_BASE_URL;
@@ -304,6 +345,56 @@ export const SettingsPanel = ({
       return () => clearTimeout(timer);
     }
   }, [settings.ollama?.baseUrl, settings.activeProvider, checkOllamaConnection]);
+
+  // Auto-fetch DashScope / DeepSeek models when API key is available
+  useEffect(() => {
+    if (settings.activeProvider === 'dashscope') {
+      const apiKey = settings.dashscope?.apiKey;
+      if (apiKey && apiKey.trim()) {
+        setIsLoadingDashScopeModels(true);
+        const baseUrl = settings.dashscope?.baseUrl;
+        fetchDashScopeModels(apiKey, baseUrl).then((models) => {
+          setDashScopeModels(models);
+          setIsLoadingDashScopeModels(false);
+        });
+      } else {
+        setDashScopeModels([]);
+      }
+    }
+  }, [settings.activeProvider, settings.dashscope?.apiKey, settings.dashscope?.baseUrl]);
+
+  useEffect(() => {
+    if (settings.activeProvider === 'deepseek') {
+      const apiKey = settings.deepseek?.apiKey;
+      if (apiKey && apiKey.trim()) {
+        setIsLoadingDeepSeekModels(true);
+        const baseUrl = settings.deepseek?.baseUrl;
+        fetchDeepSeekModels(apiKey, baseUrl).then((models) => {
+          setDeepSeekModels(models);
+          setIsLoadingDeepSeekModels(false);
+        });
+      } else {
+        setDeepSeekModels([]);
+      }
+    }
+  }, [settings.activeProvider, settings.deepseek?.apiKey, settings.deepseek?.baseUrl]);
+
+  // Auto-fetch Anthropic models when API key is available on a custom baseUrl
+  useEffect(() => {
+    if (settings.activeProvider === 'anthropic') {
+      const apiKey = settings.anthropic?.apiKey;
+      const baseUrl = settings.anthropic?.baseUrl;
+      if (apiKey && apiKey.trim() && baseUrl && baseUrl.trim()) {
+        setIsLoadingAnthropicModels(true);
+        fetchAnthropicModels(apiKey, baseUrl).then((models) => {
+          setAnthropicModels(models);
+          setIsLoadingAnthropicModels(false);
+        });
+      } else {
+        setAnthropicModels([]);
+      }
+    }
+  }, [settings.activeProvider, settings.anthropic?.apiKey, settings.anthropic?.baseUrl]);
 
   const handleProviderChange = (provider: LLMProvider) => {
     setSettings((prev) => ({ ...prev, activeProvider: provider }));
@@ -338,6 +429,8 @@ export const SettingsPanel = ({
     'openrouter',
     'minimax',
     'glm',
+    'dashscope',
+    'deepseek',
   ];
 
   return (
@@ -429,7 +522,11 @@ export const SettingsPanel = ({
                                 ? '⚡'
                                 : provider === 'glm'
                                   ? '🔮'
-                                  : '☁️'}
+                                  : provider === 'dashscope'
+                                    ? '☁️'
+                                    : provider === 'deepseek'
+                                      ? '🐋'
+                                      : '☁️'}
                   </div>
                   <span className="font-medium">{getProviderDisplayName(provider)}</span>
                 </button>
@@ -542,16 +639,78 @@ export const SettingsPanel = ({
                   })),
                 onToggleVisibility: () => toggleApiKeyVisibility('anthropic'),
               }}
-              model={{
-                value: settings.anthropic?.model ?? 'claude-sonnet-4-20250514',
-                placeholder: 'e.g., claude-sonnet-4-20250514, claude-3-opus',
-                onChange: (value) =>
-                  setSettings((prev) => ({
-                    ...prev,
-                    anthropic: { ...prev.anthropic!, model: value },
-                  })),
-              }}
-            />
+            >
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-text-secondary">
+                  Model
+                  {isLoadingAnthropicModels && (
+                    <Loader2 className="h-3 w-3 animate-spin text-text-muted" />
+                  )}
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    value={settings.anthropic?.model ?? 'claude-sonnet-4-20250514'}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        anthropic: { ...prev.anthropic!, model: e.target.value },
+                      }))
+                    }
+                    className="flex-1 rounded-xl border border-border-subtle bg-elevated px-4 py-3 font-mono text-sm text-text-primary transition-all outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
+                  >
+                    {[...new Set([...anthropicModels, ...getAvailableModels('anthropic')])].map(
+                      (model) => (
+                        <option key={model} value={model}>
+                          {model}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={loadAnthropicModels}
+                    disabled={
+                      isLoadingAnthropicModels ||
+                      !settings.anthropic?.apiKey?.trim() ||
+                      !settings.anthropic?.baseUrl?.trim()
+                    }
+                    className="rounded-xl border border-border-subtle bg-elevated px-3 py-3 text-text-secondary transition-colors hover:border-accent/50 hover:text-text-primary disabled:opacity-40"
+                    title="Refresh model list"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 ${isLoadingAnthropicModels ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                </div>
+                <p className="text-xs text-text-muted">
+                  {settings.anthropic?.baseUrl?.trim()
+                    ? 'Models fetched from the custom endpoint. Click refresh to reload.'
+                    : 'Enter a custom Base URL and API key to fetch available models.'}
+                </p>
+              </div>
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-text-secondary">
+                  <Server className="h-4 w-4" />
+                  Base URL <span className="font-normal text-text-muted">(optional)</span>
+                </label>
+                <input
+                  type="url"
+                  value={settings.anthropic?.baseUrl ?? ''}
+                  onChange={(e) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      anthropic: { ...prev.anthropic!, baseUrl: e.target.value },
+                    }))
+                  }
+                  placeholder="https://api.anthropic.com (default)"
+                  className="w-full rounded-xl border border-border-subtle bg-elevated px-4 py-3 text-text-primary transition-all outline-none placeholder:text-text-muted focus:border-accent focus:ring-2 focus:ring-accent/20"
+                />
+                <p className="text-xs text-text-muted">
+                  Leave empty for the default Anthropic API. Set a custom URL for compatible
+                  endpoints (e.g., DashScope, DeepSeek, MiniMax).
+                </p>
+              </div>
+            </ProviderConfigCard>
           )}
 
           {/* Azure OpenAI Settings */}
@@ -922,6 +1081,226 @@ export const SettingsPanel = ({
                 />
                 <p className="text-xs text-text-muted">
                   Coding API (default). Use https://api.z.ai/api/paas/v4 for the general API.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* DashScope (Alibaba Bailian) Settings */}
+          {settings.activeProvider === 'dashscope' && (
+            <div className="animate-fade-in space-y-4">
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-text-secondary">
+                  <Key className="h-4 w-4" />
+                  API Key
+                </label>
+                <div className="relative">
+                  <input
+                    type={showApiKey['dashscope'] ? 'text' : 'password'}
+                    value={settings.dashscope?.apiKey ?? ''}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        dashscope: { ...prev.dashscope!, apiKey: e.target.value },
+                      }))
+                    }
+                    placeholder="Enter your DashScope API key"
+                    className="w-full rounded-xl border border-border-subtle bg-elevated px-4 py-3 pr-12 text-text-primary transition-all outline-none placeholder:text-text-muted focus:border-accent focus:ring-2 focus:ring-accent/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => toggleApiKeyVisibility('dashscope')}
+                    className="absolute top-1/2 right-3 -translate-y-1/2 p-1 text-text-muted transition-colors hover:text-text-primary"
+                  >
+                    {showApiKey['dashscope'] ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                <p className="text-xs text-text-muted">
+                  Get your API key from{' '}
+                  <a
+                    href="https://bailian.console.aliyun.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-accent hover:underline"
+                  >
+                    Alibaba Bailian Console
+                  </a>
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-text-secondary">
+                  Model
+                  {isLoadingDashScopeModels && (
+                    <Loader2 className="h-3 w-3 animate-spin text-text-muted" />
+                  )}
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    value={settings.dashscope?.model ?? 'qwen3-235b-a22b'}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        dashscope: { ...prev.dashscope!, model: e.target.value },
+                      }))
+                    }
+                    className="flex-1 rounded-xl border border-border-subtle bg-elevated px-4 py-3 font-mono text-sm text-text-primary transition-all outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
+                  >
+                    {[...new Set([...dashScopeModels, ...getAvailableModels('dashscope')])].map(
+                      (model) => (
+                        <option key={model} value={model}>
+                          {model}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={loadDashScopeModels}
+                    disabled={isLoadingDashScopeModels || !settings.dashscope?.apiKey?.trim()}
+                    className="rounded-xl border border-border-subtle bg-elevated px-3 py-3 text-text-secondary transition-colors hover:border-accent/50 hover:text-text-primary disabled:opacity-40"
+                    title="Refresh model list"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 ${isLoadingDashScopeModels ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-sm font-medium text-text-secondary">Base URL</label>
+                <input
+                  type="text"
+                  value={
+                    settings.dashscope?.baseUrl ??
+                    'https://dashscope.aliyuncs.com/compatible-mode/v1'
+                  }
+                  onChange={(e) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      dashscope: { ...prev.dashscope!, baseUrl: e.target.value },
+                    }))
+                  }
+                  placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1"
+                  className="w-full rounded-xl border border-border-subtle bg-elevated px-4 py-3 font-mono text-sm text-text-primary transition-all outline-none placeholder:text-text-muted focus:border-accent focus:ring-2 focus:ring-accent/20"
+                />
+                <p className="text-xs text-text-muted">
+                  OpenAI-compatible endpoint. Leave default unless using a custom proxy.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* DeepSeek Settings */}
+          {settings.activeProvider === 'deepseek' && (
+            <div className="animate-fade-in space-y-4">
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-text-secondary">
+                  <Key className="h-4 w-4" />
+                  API Key
+                </label>
+                <div className="relative">
+                  <input
+                    type={showApiKey['deepseek'] ? 'text' : 'password'}
+                    value={settings.deepseek?.apiKey ?? ''}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        deepseek: { ...prev.deepseek!, apiKey: e.target.value },
+                      }))
+                    }
+                    placeholder="Enter your DeepSeek API key"
+                    className="w-full rounded-xl border border-border-subtle bg-elevated px-4 py-3 pr-12 text-text-primary transition-all outline-none placeholder:text-text-muted focus:border-accent focus:ring-2 focus:ring-accent/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => toggleApiKeyVisibility('deepseek')}
+                    className="absolute top-1/2 right-3 -translate-y-1/2 p-1 text-text-muted transition-colors hover:text-text-primary"
+                  >
+                    {showApiKey['deepseek'] ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                <p className="text-xs text-text-muted">
+                  Get your API key from{' '}
+                  <a
+                    href="https://platform.deepseek.com/api_keys"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-accent hover:underline"
+                  >
+                    DeepSeek Platform
+                  </a>
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-text-secondary">
+                  Model
+                  {isLoadingDeepSeekModels && (
+                    <Loader2 className="h-3 w-3 animate-spin text-text-muted" />
+                  )}
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    value={settings.deepseek?.model ?? 'deepseek-chat'}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        deepseek: { ...prev.deepseek!, model: e.target.value },
+                      }))
+                    }
+                    className="flex-1 rounded-xl border border-border-subtle bg-elevated px-4 py-3 font-mono text-sm text-text-primary transition-all outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
+                  >
+                    {[...new Set([...deepSeekModels, ...getAvailableModels('deepseek')])].map(
+                      (model) => (
+                        <option key={model} value={model}>
+                          {model}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={loadDeepSeekModels}
+                    disabled={isLoadingDeepSeekModels || !settings.deepseek?.apiKey?.trim()}
+                    className="rounded-xl border border-border-subtle bg-elevated px-3 py-3 text-text-secondary transition-colors hover:border-accent/50 hover:text-text-primary disabled:opacity-40"
+                    title="Refresh model list"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 ${isLoadingDeepSeekModels ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                </div>
+                <p className="text-xs text-text-muted">
+                  deepseek-chat for general tasks; deepseek-reasoner for complex reasoning.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-sm font-medium text-text-secondary">Base URL</label>
+                <input
+                  type="text"
+                  value={settings.deepseek?.baseUrl ?? 'https://api.deepseek.com/v1'}
+                  onChange={(e) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      deepseek: { ...prev.deepseek!, baseUrl: e.target.value },
+                    }))
+                  }
+                  placeholder="https://api.deepseek.com/v1"
+                  className="w-full rounded-xl border border-border-subtle bg-elevated px-4 py-3 font-mono text-sm text-text-primary transition-all outline-none placeholder:text-text-muted focus:border-accent focus:ring-2 focus:ring-accent/20"
+                />
+                <p className="text-xs text-text-muted">
+                  OpenAI-compatible endpoint. Leave default unless using a custom proxy.
                 </p>
               </div>
             </div>
